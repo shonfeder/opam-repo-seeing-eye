@@ -1,0 +1,17 @@
+# TODO
+- [x] load results from file
+- [x] parse results into structure:
+
+    ``` ocaml
+    type result =
+    { package : string
+    ; results : { kind = string list; result: string option } list 
+    }
+    ```
+
+  where `result` is `None` if it passed or `Some msg` if it failed with the
+  error message `msg`.
+- [x] Compare two results, showing summary of new failures
+
+- [ ] fetch results from URL :: https://opam.ci.ocaml.org/github/ocaml/opam-repository/commit/f5aa06af0536fd71fe2fa400c30bf2a83f6bb8de
+- [ ] cache results based on CI hash :: `f5aa06af0536fd71fe2fa400c30bf2a83f6bb8de`

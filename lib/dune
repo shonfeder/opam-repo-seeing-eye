@@ -1,0 +1,3 @@
+(library
+ (name opam_repo_seeing_eye)
+ (libraries bos.setup lambdasoup))
