@@ -19,7 +19,14 @@
  (name opam-repo-ci-diff)
  (synopsis "A short synopsis")
  (description "A longer description")
- (depends ocaml lambdasoup curl bos)
+ (depends
+  ocaml
+  lambdasoup
+  curl
+  bos
+  kwdcmd
+  (cmdliner
+   (>= 2.0.0)))
  (tags
   ("add topics" "to describe" your project)))
 

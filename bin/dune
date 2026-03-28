@@ -1,4 +1,4 @@
 (executable
  (public_name opam-repo-seeing-eye)
  (name main)
- (libraries opam_repo_seeing_eye))
+ (libraries opam_repo_seeing_eye kwdcmd))
