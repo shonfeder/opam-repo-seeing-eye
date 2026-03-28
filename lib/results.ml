@@ -1,9 +1,8 @@
 open Bos_setup
 open Lambdasoup
 
-type result = {error: string option; url: Soup.element Soup.node}
-
-type entry = {pkg: string; kind: string list; result: result}
+type result = { error : string option; url : Soup.element Soup.node }
+type entry = { pkg : string; kind : string list; result : result }
 
 let equal_result a b =
   Option.equal String.equal a.error b.error && Soup.equal a.url b.url
@@ -22,7 +21,8 @@ let empty = Map.empty
 
 let is_irrelevant s =
   let ignored_patterns =
-    [ (* gcc incompatibility issue *)
+    [
+      (* gcc incompatibility issue *)
       "-Wimplicit-function-declaration"
     ; "-Wincompatible-pointer-types"
     ; (* CI workers timeout or failure *)
@@ -31,11 +31,11 @@ let is_irrelevant s =
     ; (* Unable to get package source *)
       "Failed to get sources of"
     ; (* Package source has been changed *)
-      "Bad checksum" ]
+      "Bad checksum"
+    ]
   in
   match s with
-  | None ->
-      false
+  | None -> false
   | Some s ->
       List.exists
         (fun affix -> Astring.String.is_infix ~affix s)
@@ -59,29 +59,27 @@ let entry (path : string list) (e : Soup.element Soup.node) : entry =
     let url = Soup.attribute "href" e |> Option.value ~default:"" in
     Soup.set_attribute "href" (root ^ url) e
   in
-  let result = {error= Soup.leaf_text e; url= e} in
-  {pkg; kind; result}
+  let result = { error = Soup.leaf_text e; url = e } in
+  { pkg; kind; result }
 
 let add_entry (entry : entry) (t : t) : t =
   Map.update entry.pkg
     (function
-      | None ->
-          Some (Entry.singleton entry.kind entry.result)
-      | Some entries ->
-          Some (Entry.add entry.kind entry.result entries) )
+      | None -> Some (Entry.singleton entry.kind entry.result)
+      | Some entries -> Some (Entry.add entry.kind entry.result entries))
     t
 
 let pp : t Fmt.t =
  fun fmt (t : t) ->
   Map.iter
     (fun pkg entries ->
-      Fmt.pf fmt "@[- **%s**@]:@." pkg ;
+      Fmt.pf fmt "@[- **%s**@]:@." pkg;
       entries
       |> Entry.iter (fun kind result ->
           Fmt.pf fmt "@[  - (%s):  %a @]@."
             (String.concat ~sep:"/" kind)
             Fmt.string
-            (Soup.to_string result.url) ) )
+            (Soup.to_string result.url)))
     t
 
 let diff_entry =
@@ -98,7 +96,7 @@ let remove_irrelevant t : t =
       let entries =
         Entry.filter (fun _ v -> not (is_irrelevant v.error)) entries
       in
-      if Entry.is_empty entries then None else Some entries )
+      if Entry.is_empty entries then None else Some entries)
     t
 
 let diff ~(older : t) ~(newer : t) : t =
@@ -116,16 +114,14 @@ let gather_result results (node : Soup.element Soup.node) =
       let e = entry path n in
       add_entry e results
     else if Soup.no_children n then (
-      Printf.eprintf "%% UNEXPECTED: %s\n" (Soup.to_string n) ;
+      Printf.eprintf "%% UNEXPECTED: %s\n" (Soup.to_string n);
       let e = entry path n in
-      add_entry e results )
+      add_entry e results)
     else
       let path' =
         match Soup.child n with
-        | Some c' when Soup.is_text c' ->
-            Soup.R.leaf_text c' :: path
-        | _ ->
-            path
+        | Some c' when Soup.is_text c' -> Soup.R.leaf_text c' :: path
+        | _ -> path
       in
       n |> Soup.children |> Soup.elements |> Soup.fold (aux ~path:path') results
   in
@@ -133,5 +129,9 @@ let gather_result results (node : Soup.element Soup.node) =
 
 let parse ic =
   let open Soup.Infix in
-  ic |> Soup.read_channel |> Soup.parse $$ "#main > ul > li" |> Soup.elements
+  ic
+  |> Soup.read_channel
+  |> Soup.parse
+  $$ "#main > ul > li"
+  |> Soup.elements
   |> Soup.fold gather_result empty
