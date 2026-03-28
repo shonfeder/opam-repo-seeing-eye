@@ -3,6 +3,8 @@ open Lambdasoup
 
 type result = {error: string option; url: Soup.element Soup.node}
 
+type entry = {pkg: string; kind: string list; result: result}
+
 let equal_result a b =
   Option.equal String.equal a.error b.error && Soup.equal a.url b.url
 
@@ -18,8 +20,28 @@ type t = result Entry.t Map.t
 
 let empty = Map.empty
 
-let add_entry (path : string list) (result : Soup.element Soup.node) (t : t) : t
-    =
+let is_irrelevant s =
+  let ignored_patterns =
+    [ (* gcc incompatibility issue *)
+      "-Wimplicit-function-declaration"
+    ; "-Wincompatible-pointer-types"
+    ; (* CI workers timeout or failure *)
+      "(failed: Cancelled)"
+    ; "(failed: Failed: Internal error)"
+    ; (* Unable to get package source *)
+      "Failed to get sources of"
+    ; (* Package source has been changed *)
+      "Bad checksum" ]
+  in
+  match s with
+  | None ->
+      false
+  | Some s ->
+      List.exists
+        (fun affix -> Astring.String.is_infix ~affix s)
+        ignored_patterns
+
+let entry (path : string list) (e : Soup.element Soup.node) : entry =
   let pkg, kind =
     match path with
     | "revdeps" :: package :: rest ->
@@ -28,17 +50,25 @@ let add_entry (path : string list) (result : Soup.element Soup.node) (t : t) : t
         (p, kind)
     | path ->
         let p, _ =
-          Astring.String.cut ~sep:"." (Soup.R.leaf_text result) |> Option.get
+          Astring.String.cut ~sep:"." (Soup.R.leaf_text e) |> Option.get
         in
         (p, List.rev path)
   in
-  let result = {error= Soup.leaf_text result; url= result} in
-  Map.update pkg
+  let () =
+    let root = "https://opam.ci.ocaml.org" in
+    let url = Soup.attribute "href" e |> Option.value ~default:"" in
+    Soup.set_attribute "href" (root ^ url) e
+  in
+  let result = {error= Soup.leaf_text e; url= e} in
+  {pkg; kind; result}
+
+let add_entry (entry : entry) (t : t) : t =
+  Map.update entry.pkg
     (function
       | None ->
-          Some (Entry.singleton kind result)
+          Some (Entry.singleton entry.kind entry.result)
       | Some entries ->
-          Some (Entry.add kind result entries) )
+          Some (Entry.add entry.kind entry.result entries) )
     t
 
 let pp : t Fmt.t =
@@ -62,6 +92,15 @@ let diff_entry =
     let r = Entry.relative_complement ~diff newer ~not_in:older in
     if Entry.is_empty r then None else Some r
 
+let remove_irrelevant t : t =
+  Map.filter_map
+    (fun pkg entries ->
+      let entries =
+        Entry.filter (fun _ v -> not (is_irrelevant v.error)) entries
+      in
+      if Entry.is_empty entries then None else Some entries )
+    t
+
 let diff ~(older : t) ~(newer : t) : t =
   Map.relative_complement ~diff:diff_entry newer ~not_in:older
 
@@ -73,10 +112,13 @@ let is_link (e : Soup.element Soup.node) : bool =
 let gather_result results (node : Soup.element Soup.node) =
   let rec aux ~path (results : t) (n : Soup.element Soup.node) : t =
     (* prerr_endline (Soup.name n) ; *)
-    if is_link n then add_entry path n results
+    if is_link n then
+      let e = entry path n in
+      add_entry e results
     else if Soup.no_children n then (
-      Printf.printf "%% UNEXPECTED: %s\n" (Soup.to_string n) ;
-      add_entry path n results )
+      Printf.eprintf "%% UNEXPECTED: %s\n" (Soup.to_string n) ;
+      let e = entry path n in
+      add_entry e results )
     else
       let path' =
         match Soup.child n with
