@@ -1,3 +1,8 @@
+# Opam Repo Seeing Eye
+
+An assemblage for overseeing the [opam repo
+CI](https://github.com/ocurrent/opam-repo-ci).
+
 # TODO
 - [x] load results from file
 - [x] parse results into structure:
