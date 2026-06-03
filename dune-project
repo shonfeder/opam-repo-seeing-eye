@@ -22,9 +22,10 @@
  (depends
   ocaml
   lambdasoup
-  curl
+  ezcurl
   bos
   kwdcmd
+  uri
   (cmdliner
    (>= 2.0.0)))
  (tags

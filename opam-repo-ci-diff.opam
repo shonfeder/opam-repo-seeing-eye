@@ -13,9 +13,10 @@ depends: [
   "dune" {>= "3.22"}
   "ocaml"
   "lambdasoup"
-  "curl"
+  "ezcurl"
   "bos"
   "kwdcmd"
+  "uri"
   "cmdliner" {>= "2.0.0"}
   "odoc" {with-doc}
 ]

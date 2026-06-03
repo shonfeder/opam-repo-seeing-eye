@@ -28,6 +28,7 @@ let is_irrelevant s =
     ; (* CI workers timeout or failure *)
       "(failed: Cancelled)"
     ; "(failed: Failed: Internal error)"
+    ; "(failed: Disconnected: Switch turned off)"
     ; (* Unable to get package source *)
       "Failed to get sources of"
     ; (* Package source has been changed *)
@@ -45,12 +46,18 @@ let entry (path : string list) (e : Soup.element Soup.node) : entry =
   let pkg, kind =
     match path with
     | "revdeps" :: package :: rest ->
-        let kind = "revdeps" :: List.rev rest in
+        let revdep_name, _ = Soup.R.leaf_text e |> Astring.String.cut ~sep:" " |> Option.get in
+        let kind = "revdeps" :: List.rev (revdep_name :: rest) in
         let p, _ = Astring.String.cut ~sep:"." package |> Option.get in
         (p, kind)
     | path ->
-        let p, _ =
-          Astring.String.cut ~sep:"." (Soup.R.leaf_text e) |> Option.get
+        let p =
+          let txt = Soup.R.leaf_text e in
+          match Astring.String.cut ~sep:"." txt with
+          | None ->
+              txt
+              (* something other than a package name, e.g., the string "test"  *)
+          | Some (p', _) -> p'
         in
         (p, List.rev path)
   in
@@ -127,11 +134,11 @@ let gather_result results (node : Soup.element Soup.node) =
   in
   aux ~path:[] results node
 
-let parse ic =
+let of_string s =
   let open Soup.Infix in
-  ic
-  |> Soup.read_channel
-  |> Soup.parse
+  Soup.parse s
   $$ "#main > ul > li"
   |> Soup.elements
   |> Soup.fold gather_result empty
+
+let parse ic = ic |> Soup.read_channel |> of_string
