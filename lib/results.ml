@@ -4,8 +4,19 @@ open Lambdasoup
 type result = { error : string option; url : Soup.element Soup.node }
 type entry = { pkg : string; kind : string list; result : result }
 
-let equal_result a b =
-  Option.equal String.equal a.error b.error && Soup.equal a.url b.url
+let equal_result  =
+  (* The number of jobs a package is built with varies depending on the host 
+     it happens to run on, but this can sometime show up in CI error result summaries, 
+     and it is not a relevant factor in whether or not two error messages are equal
+     for our purposes. *)
+  let remove_job_arguments =
+    let jobs_re = Str.regexp "-j +[0-9]+" in
+    fun m -> Str.global_replace jobs_re "" m
+  in
+  fun a b ->
+    let a_err = Option.map remove_job_arguments a.error in
+    let b_err = Option.map remove_job_arguments b.error in
+    Option.equal String.equal a_err b_err
 
 module Entry = Map.Make (struct
   type t = string list
@@ -13,11 +24,11 @@ module Entry = Map.Make (struct
   let compare = List.compare String.compare
 end)
 
-module Map = Map.Make (String)
+module PkgResults = Map.Make (String)
 
-type t = result Entry.t Map.t
+type t = result Entry.t PkgResults .t
 
-let empty = Map.empty
+let empty = PkgResults .empty
 
 let is_irrelevant s =
   let ignored_patterns =
@@ -70,7 +81,7 @@ let entry (path : string list) (e : Soup.element Soup.node) : entry =
   { pkg; kind; result }
 
 let add_entry (entry : entry) (t : t) : t =
-  Map.update entry.pkg
+  PkgResults .update entry.pkg
     (function
       | None -> Some (Entry.singleton entry.kind entry.result)
       | Some entries -> Some (Entry.add entry.kind entry.result entries))
@@ -78,7 +89,7 @@ let add_entry (entry : entry) (t : t) : t =
 
 let pp : t Fmt.t =
  fun fmt (t : t) ->
-  Map.iter
+   PkgResults .iter
     (fun pkg entries ->
       Fmt.pf fmt "@[- **%s**@]:@." pkg;
       entries
@@ -98,7 +109,7 @@ let diff_entry =
     if Entry.is_empty r then None else Some r
 
 let remove_irrelevant t : t =
-  Map.filter_map
+  PkgResults.filter_map
     (fun pkg entries ->
       let entries =
         Entry.filter (fun _ v -> not (is_irrelevant v.error)) entries
@@ -107,7 +118,7 @@ let remove_irrelevant t : t =
     t
 
 let diff ~(older : t) ~(newer : t) : t =
-  Map.relative_complement ~diff:diff_entry newer ~not_in:older
+  PkgResults.relative_complement ~diff:diff_entry newer ~not_in:older
 
 let parse_results n = Soup.descendants n
 
