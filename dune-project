@@ -26,6 +26,7 @@
   bos
   kwdcmd
   uri
+  re
   (cmdliner
    (>= 2.0.0)))
  (tags

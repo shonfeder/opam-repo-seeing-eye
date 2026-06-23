@@ -17,6 +17,7 @@ depends: [
   "bos"
   "kwdcmd"
   "uri"
+  "re"
   "cmdliner" {>= "2.0.0"}
   "odoc" {with-doc}
 ]

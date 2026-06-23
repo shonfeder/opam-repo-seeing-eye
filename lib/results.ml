@@ -10,8 +10,8 @@ let equal_result  =
      and it is not a relevant factor in whether or not two error messages are equal
      for our purposes. *)
   let remove_job_arguments =
-    let jobs_re = Str.regexp "-j +[0-9]+" in
-    fun m -> Str.global_replace jobs_re "" m
+    let jobs_re = Re.Perl.compile_pat "-j *[0-9]+" in
+    fun m -> Re.replace_string jobs_re ~by:"" m
   in
   fun a b ->
     let a_err = Option.map remove_job_arguments a.error in
@@ -34,24 +34,28 @@ let is_irrelevant s =
   let ignored_patterns =
     [
       (* gcc incompatibility issue *)
-      "-Wimplicit-function-declaration"
-    ; "-Wincompatible-pointer-types"
+       Re.str "-Wimplicit-function-declaration"
+    ;  Re.str "-Wincompatible-pointer-types"
     ; (* CI workers timeout or failure *)
-      "(failed: Cancelled)"
-    ; "(failed: Failed: Internal error)"
-    ; "(failed: Disconnected: Switch turned off)"
+       Re.str "(failed: Cancelled)"
+    ;  Re.str "(failed: Failed: Internal error)"
+    ;  Re.str "(failed: Disconnected: Switch turned off)"
+      (* CI worker ran out of space *)
+    ; Re.str "(failed: I/O error: No space left on device)"
     ; (* Unable to get package source *)
-      "Failed to get sources of"
+       Re.str "Failed to get sources of"
     ; (* Package source has been changed *)
-      "Bad checksum"
+       Re.str "Bad checksum"
+    ; (* C++ standard library import errors: https://github.com/ocaml/opam-repository/pull/29189#issuecomment-3720387400 *)
+       Re.Perl.re "(failed: '[a-z]*' is not a member of 'std')"
     ]
+    |> Re.alt
+    |> Re.compile
   in
   match s with
   | None -> false
   | Some s ->
-      List.exists
-        (fun affix -> Astring.String.is_infix ~affix s)
-        ignored_patterns
+    Re.execp ignored_patterns s
 
 let entry (path : string list) (e : Soup.element Soup.node) : entry =
   let pkg, kind =
@@ -108,6 +112,9 @@ let diff_entry =
     let r = Entry.relative_complement ~diff newer ~not_in:older in
     if Entry.is_empty r then None else Some r
 
+let diff ~(older : t) ~(newer : t) : t =
+  PkgResults.relative_complement ~diff:diff_entry newer ~not_in:older
+
 let remove_irrelevant t : t =
   PkgResults.filter_map
     (fun pkg entries ->
@@ -116,9 +123,6 @@ let remove_irrelevant t : t =
       in
       if Entry.is_empty entries then None else Some entries)
     t
-
-let diff ~(older : t) ~(newer : t) : t =
-  PkgResults.relative_complement ~diff:diff_entry newer ~not_in:older
 
 let parse_results n = Soup.descendants n
 
