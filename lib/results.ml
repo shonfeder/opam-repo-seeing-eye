@@ -11,18 +11,26 @@ let equal_result  =
      for our purposes. *)
   let remove_job_arguments =
     let jobs_re = Re.Perl.compile_pat "-j *[0-9]+" in
-    fun m -> Re.replace_string jobs_re ~by:"" m
+    fun m -> Re.replace_string jobs_re ~by:"-j <jobs>" m
   in
   fun a b ->
     let a_err = Option.map remove_job_arguments a.error in
     let b_err = Option.map remove_job_arguments b.error in
     Option.equal String.equal a_err b_err
 
-module Entry = Map.Make (struct
-  type t = string list
+module ByEntryKind = struct
+  module M = Map.Make (struct
+    type t = string list
 
-  let compare = List.compare String.compare
-end)
+    let compare = List.compare String.compare
+  end)
+
+  include M
+  type t = result M.t
+
+  let singleton entry = singleton entry.kind entry.result 
+  let add entry t = add entry.kind entry.result t
+end
 
 (* Uses our overly map module *)
 module StrMap = Map.Make (String)
@@ -36,7 +44,7 @@ module ByError : sig
   val remove_irrelevant : t -> t
 end = struct
   (* entries grouped by error kind *)
-  type t = result Entry.t StrMap.t
+  type t = ByEntryKind.t StrMap.t
 
   let empty = StrMap.empty
 
@@ -44,14 +52,14 @@ end = struct
     let err = Option.value ~default:"" entry.result.error in
     t |> StrMap.update err
       (function
-        | None -> Some (Entry.singleton entry.kind entry.result)
-        | Some entries -> Some (Entry.add entry.kind entry.result entries))
+        | None -> Some (ByEntryKind.singleton entry)
+        | Some entries -> Some (ByEntryKind.add entry entries))
 
   let pp : t Fmt.t =
     fun fmt (t : t) ->
       t |> StrMap.iter (fun err entry -> 
         Fmt.pf fmt "@[  - *%s*@]:@." err;
-        entry |> Entry.iter (fun kind result ->
+        entry |> ByEntryKind.iter (fun kind result ->
           Fmt.pf fmt "@[    - (%s):  %a @]@."
             (String.concat ~sep:"/" kind)
             Fmt.string
@@ -63,11 +71,11 @@ end = struct
       if equal_result older newer then None else Some newer
     in
     fun older newer ->
-      let r = Entry.relative_complement ~diff newer ~not_in:older in
-      if Entry.is_empty r then None else Some r
+      let r = ByEntryKind.relative_complement ~diff newer ~not_in:older in
+      if ByEntryKind.is_empty r then None else Some r
 
   let diff older newer =
-    if StrMap.equal (Entry.equal equal_result) older newer then
+    if StrMap.equal (ByEntryKind.equal equal_result) older newer then
       None
     else
       Option.some @@ StrMap.relative_complement ~diff:diff_entry newer ~not_in:older
