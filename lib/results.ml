@@ -24,38 +24,115 @@ module Entry = Map.Make (struct
   let compare = List.compare String.compare
 end)
 
-module PkgResults = Map.Make (String)
+(* Uses our overly map module *)
+module StrMap = Map.Make (String)
 
-type t = result Entry.t PkgResults .t
+module ByError : sig
+  type t
+  val empty : t
+  val add : entry -> t -> t
+  val pp : t Fmt.t
+  val diff : t -> t -> t option
+  val remove_irrelevant : t -> t
+end = struct
+  (* entries grouped by error kind *)
+  type t = result Entry.t StrMap.t
 
-let empty = PkgResults .empty
+  let empty = StrMap.empty
 
-let is_irrelevant s =
-  let ignored_patterns =
-    [
-      (* gcc incompatibility issue *)
-       Re.str "-Wimplicit-function-declaration"
-    ;  Re.str "-Wincompatible-pointer-types"
-    ; (* CI workers timeout or failure *)
-       Re.str "(failed: Cancelled)"
-    ;  Re.str "(failed: Failed: Internal error)"
-    ;  Re.str "(failed: Disconnected: Switch turned off)"
-      (* CI worker ran out of space *)
-    ; Re.str "(failed: I/O error: No space left on device)"
-    ; (* Unable to get package source *)
-       Re.str "Failed to get sources of"
-    ; (* Package source has been changed *)
-       Re.str "Bad checksum"
-    ; (* C++ standard library import errors: https://github.com/ocaml/opam-repository/pull/29189#issuecomment-3720387400 *)
-       Re.Perl.re "(failed: '[a-z]*' is not a member of 'std')"
-    ]
+  let add entry t = 
+    let err = Option.value ~default:"" entry.result.error in
+    t |> StrMap.update err
+      (function
+        | None -> Some (Entry.singleton entry.kind entry.result)
+        | Some entries -> Some (Entry.add entry.kind entry.result entries))
+
+  let pp : t Fmt.t =
+    fun fmt (t : t) ->
+      t |> StrMap.iter (fun err entry -> 
+        Fmt.pf fmt "@[  - *%s*@]:@." err;
+        entry |> Entry.iter (fun kind result ->
+          Fmt.pf fmt "@[    - (%s):  %a @]@."
+            (String.concat ~sep:"/" kind)
+            Fmt.string
+            (Soup.to_string result.url)))
+
+
+  let diff_entry =
+    let diff older newer =
+      if equal_result older newer then None else Some newer
+    in
+    fun older newer ->
+      let r = Entry.relative_complement ~diff newer ~not_in:older in
+      if Entry.is_empty r then None else Some r
+
+  let diff older newer =
+    if StrMap.equal (Entry.equal equal_result) older newer then
+      None
+    else
+      Option.some @@ StrMap.relative_complement ~diff:diff_entry newer ~not_in:older
+
+  let is_irrelevant s =
+    let ignored_patterns =
+      [
+        (* gcc incompatibility issue *)
+        Re.str "-Wimplicit-function-declaration"
+        ;  Re.str "-Wincompatible-pointer-types"
+        ; (* CI workers timeout or failure *)
+        Re.str "(failed: Cancelled)"
+        ;  Re.str "(failed: Failed: Internal error)"
+        ;  Re.str "(failed: Disconnected: Switch turned off)"
+        (* CI worker ran out of space *)
+        ; Re.str "(failed: I/O error: No space left on device)"
+        ; (* Unable to get package source *)
+        Re.str "Failed to get sources of"
+        ; (* Package source has been changed *)
+        Re.str "Bad checksum"
+        ; (* C++ standard library import errors: https://github.com/ocaml/opam-repository/pull/29189#issuecomment-3720387400 *)
+        Re.Perl.re "(failed: '[a-z]*' is not a member of 'std')"
+      ]
     |> Re.alt
     |> Re.compile
-  in
-  match s with
-  | None -> false
-  | Some s ->
+    in
     Re.execp ignored_patterns s
+
+  let remove_irrelevant (t : t) : t =
+    t |> StrMap.filter (fun err _ -> not (is_irrelevant err))
+end
+
+module ByPackage : sig
+  type t
+  val empty : t
+  val add : entry -> t -> t
+  val iter : (string -> ByError.t -> unit) -> t -> unit
+  val pp : t Fmt.t
+  val diff : older:t -> newer:t -> t
+  val remove_irrelevant : t -> t
+end = struct
+  (* grouped by package name *)
+  type t = ByError.t StrMap.t
+
+  let empty = StrMap.empty
+  let iter = StrMap.iter
+
+  let add (entry : entry) (t : t) : t =
+    t |> StrMap.update entry.pkg
+      (function
+        | None -> Some ByError.empty
+        | Some errors -> Some (ByError.add entry errors))
+
+  let pp : t Fmt.t =
+    fun fmt (t : t) ->
+      t |> StrMap.iter (fun pkg errs ->
+        Fmt.pf fmt "@[- **%s**@]:@." pkg;
+        ByError.pp fmt errs)
+
+  let diff ~(older : t) ~(newer : t) : t =
+    StrMap.relative_complement ~diff:ByError.diff newer ~not_in:older
+
+  let remove_irrelevant (t : t) : t =
+    StrMap.map ByError.remove_irrelevant t
+end
 
 let entry (path : string list) (e : Soup.element Soup.node) : entry =
   let pkg, kind =
@@ -84,61 +161,21 @@ let entry (path : string list) (e : Soup.element Soup.node) : entry =
   let result = { error = Soup.leaf_text e; url = e } in
   { pkg; kind; result }
 
-let add_entry (entry : entry) (t : t) : t =
-  PkgResults .update entry.pkg
-    (function
-      | None -> Some (Entry.singleton entry.kind entry.result)
-      | Some entries -> Some (Entry.add entry.kind entry.result entries))
-    t
-
-let pp : t Fmt.t =
- fun fmt (t : t) ->
-   PkgResults .iter
-    (fun pkg entries ->
-      Fmt.pf fmt "@[- **%s**@]:@." pkg;
-      entries
-      |> Entry.iter (fun kind result ->
-          Fmt.pf fmt "@[  - (%s):  %a @]@."
-            (String.concat ~sep:"/" kind)
-            Fmt.string
-            (Soup.to_string result.url)))
-    t
-
-let diff_entry =
-  let diff older newer =
-    if equal_result older newer then None else Some newer
-  in
-  fun older newer ->
-    let r = Entry.relative_complement ~diff newer ~not_in:older in
-    if Entry.is_empty r then None else Some r
-
-let diff ~(older : t) ~(newer : t) : t =
-  PkgResults.relative_complement ~diff:diff_entry newer ~not_in:older
-
-let remove_irrelevant t : t =
-  PkgResults.filter_map
-    (fun pkg entries ->
-      let entries =
-        Entry.filter (fun _ v -> not (is_irrelevant v.error)) entries
-      in
-      if Entry.is_empty entries then None else Some entries)
-    t
-
 let parse_results n = Soup.descendants n
 
 let is_link (e : Soup.element Soup.node) : bool =
   Soup.name e = "a" && Soup.has_attribute "href" e
 
 let gather_result results (node : Soup.element Soup.node) =
-  let rec aux ~path (results : t) (n : Soup.element Soup.node) : t =
+  let rec aux ~path (results : ByPackage.t) (n : Soup.element Soup.node) : ByPackage.t =
     (* prerr_endline (Soup.name n) ; *)
     if is_link n then
       let e = entry path n in
-      add_entry e results
+      ByPackage.add e results
     else if Soup.no_children n then (
       Printf.eprintf "%% UNEXPECTED: %s\n" (Soup.to_string n);
       let e = entry path n in
-      add_entry e results)
+      ByPackage.add e results)
     else
       let path' =
         match Soup.child n with
@@ -154,6 +191,6 @@ let of_string s =
   Soup.parse s
   $$ "#main > ul > li"
   |> Soup.elements
-  |> Soup.fold gather_result empty
+  |> Soup.fold gather_result ByPackage.empty
 
 let parse ic = ic |> Soup.read_channel |> of_string
