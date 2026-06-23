@@ -1,22 +1,29 @@
 open Bos_setup
 open Lambdasoup
 
-type result = { error : string option; url : Soup.element Soup.node }
-type entry = { pkg : string; kind : string list; result : result }
+type result = { error : string option; url : string }
 
-let equal_result  =
-  (* The number of jobs a package is built with varies depending on the host 
-     it happens to run on, but this can sometime show up in CI error result summaries, 
-     and it is not a relevant factor in whether or not two error messages are equal
-     for our purposes. *)
-  let remove_job_arguments =
+module Entry : sig
+  type t = private { pkg : string; kind : string list; result : result }
+  val v : pkg:string -> kind:string list -> error:string option -> url:string -> t
+end = struct
+  type t = { pkg : string; kind : string list; result : result }
+
+  let normalize_error_msg =
     let jobs_re = Re.Perl.compile_pat "-j *[0-9]+" in
-    fun m -> Re.replace_string jobs_re ~by:"-j <jobs>" m
-  in
-  fun a b ->
-    let a_err = Option.map remove_job_arguments a.error in
-    let b_err = Option.map remove_job_arguments b.error in
-    Option.equal String.equal a_err b_err
+    fun msg ->
+      match Astring.String.cut ~sep:" " msg with
+      | None -> msg
+      | Some (_pkg_name, msg') ->
+        Re.replace_string jobs_re ~by:"-j <jobs>" msg'
+
+  let v ~pkg ~kind ~error ~url =
+    let error = error |> Option.map normalize_error_msg in
+    {pkg; kind = pkg :: kind; result = {error; url}}
+end
+
+let equal_result a b =
+    Option.equal String.equal a.error b.error
 
 module ByEntryKind = struct
   module M = Map.Make (struct
@@ -28,8 +35,8 @@ module ByEntryKind = struct
   include M
   type t = result M.t
 
-  let singleton entry = singleton entry.kind entry.result 
-  let add entry t = add entry.kind entry.result t
+  let singleton (entry : Entry.t) = singleton entry.kind entry.result 
+  let add (entry : Entry.t) t = add entry.kind entry.result t
 end
 
 (* Uses our overly map module *)
@@ -38,7 +45,7 @@ module StrMap = Map.Make (String)
 module ByError : sig
   type t
   val empty : t
-  val add : entry -> t -> t
+  val add : Entry.t -> t -> t
   val pp : t Fmt.t
   val diff : t -> t -> t option
   val remove_irrelevant : t -> t
@@ -48,7 +55,7 @@ end = struct
 
   let empty = StrMap.empty
 
-  let add entry t = 
+  let add (entry : Entry.t) t = 
     let err = Option.value ~default:"" entry.result.error in
     t |> StrMap.update err
       (function
@@ -57,13 +64,15 @@ end = struct
 
   let pp : t Fmt.t =
     fun fmt (t : t) ->
-      t |> StrMap.iter (fun err entry -> 
-        Fmt.pf fmt "@[  - *%s*@]:@." err;
-        entry |> ByEntryKind.iter (fun kind result ->
-          Fmt.pf fmt "@[    - (%s):  %a @]@."
+      t |> StrMap.iter (fun err entries -> 
+        let n = ByEntryKind.cardinal entries in
+        Fmt.pf fmt "@[  - `%s` (%d)@]:@." err n;
+        Fmt.pf fmt "@[    <details> @]@.";
+        entries |> ByEntryKind.iter (fun kind result ->
+          Fmt.pf fmt "@[    - (%s):  %s @]@."
             (String.concat ~sep:"/" kind)
-            Fmt.string
-            (Soup.to_string result.url)))
+            result.url));
+        Fmt.pf fmt "@[    </details> @]@."
 
 
   let diff_entry =
@@ -75,10 +84,8 @@ end = struct
       if ByEntryKind.is_empty r then None else Some r
 
   let diff older newer =
-    if StrMap.equal (ByEntryKind.equal equal_result) older newer then
-      None
-    else
-      Option.some @@ StrMap.relative_complement ~diff:diff_entry newer ~not_in:older
+    let r = StrMap.relative_complement ~diff:diff_entry newer ~not_in:older in
+    if StrMap.is_empty r then None else Some r
 
   let is_irrelevant s =
     let ignored_patterns =
@@ -111,7 +118,7 @@ end
 module ByPackage : sig
   type t
   val empty : t
-  val add : entry -> t -> t
+  val add : Entry.t -> t -> t
   val iter : (string -> ByError.t -> unit) -> t -> unit
   val pp : t Fmt.t
   val diff : older:t -> newer:t -> t
@@ -123,7 +130,7 @@ end = struct
   let empty = StrMap.empty
   let iter = StrMap.iter
 
-  let add (entry : entry) (t : t) : t =
+  let add (entry : Entry.t) (t : t) : t =
     t |> StrMap.update entry.pkg
       (function
         | None -> Some ByError.empty
@@ -142,7 +149,7 @@ end = struct
     StrMap.map ByError.remove_irrelevant t
 end
 
-let entry (path : string list) (e : Soup.element Soup.node) : entry =
+let entry (path : string list) (e : Soup.element Soup.node) : Entry.t =
   let pkg, kind =
     match path with
     | "revdeps" :: package :: rest ->
@@ -161,13 +168,9 @@ let entry (path : string list) (e : Soup.element Soup.node) : entry =
         in
         (p, List.rev path)
   in
-  let () =
-    let root = "https://opam.ci.ocaml.org" in
-    let url = Soup.attribute "href" e |> Option.value ~default:"" in
-    Soup.set_attribute "href" (root ^ url) e
-  in
-  let result = { error = Soup.leaf_text e; url = e } in
-  { pkg; kind; result }
+  let error = Soup.leaf_text e in
+  let url = Soup.to_string e in
+  Entry.v ~pkg ~kind ~error ~url
 
 let parse_results n = Soup.descendants n
 
