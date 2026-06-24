@@ -18,7 +18,7 @@ let result_conv =
       | None -> result_from_file s
       | Some ("https" | "http") -> result_from_url s
       | Some scheme -> Error ("unsupported scheme" ^ scheme))
-    ~pp:Results.ByPackage.pp ()
+    ~pp:Results.ByError.pp ()
 
 let diff : (unit, _) result Cmdliner.Cmd.t =
   cmd ~name:"diff" ~doc:"diff two opam repo ci results"
@@ -29,10 +29,11 @@ let diff : (unit, _) result Cmdliner.Cmd.t =
     Required.value "NEWER" ~flags:[ "newer"; "2" ] ~conv:result_conv ()
   in
   Result.ok
-  @@ Fmt.pr "%a" Results.ByPackage.pp
-  @@ Results.ByPackage.remove_irrelevant
-  @@ Results.ByPackage.diff ~older ~newer
+  @@ Fmt.pr "%a" Results.ByError.pp
+  @@ Results.ByError.remove_irrelevant
+  @@ Results.ByError.diff ~older ~newer
 
 let () =
+  Format.set_margin 1000;
   Exec.commands ~name:"Opam Repo Seeing Eye"
     ~doc:"An assemblage for overseeing the opam repo CI" [ diff ]
