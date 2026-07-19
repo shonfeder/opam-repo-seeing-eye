@@ -1,24 +1,25 @@
 (lang dune 3.22)
 
-(name opam-repo-ci-diff)
+(name opam-repo-seeing-eye)
 
 (generate_opam_files true)
 
 (source
- (github username/reponame))
+ (github shonfeder/opam-repo-seeing-eye))
 
-(authors "Author Name <author@example.com>")
+(authors "Shon Feder <shon.feder@gmail.com>")
 
-(maintainers "Maintainer Name <maintainer@example.com>")
+(maintainers "Shon Feder <shon.feder@gmail.com>")
 
-(license LICENSE)
-
-(documentation https://url/to/documentation)
+(license MIT)
 
 (package
- (name opam-repo-ci-diff)
- (synopsis "A short synopsis")
- (description "A longer description")
+ (name opam-repo-seeing-eye)
+ (synopsis "An assemblage of utilities to oversee the opam repo CI")
+ (description "
+Just some hacks to help expedite triage of results at the moment. The current
+status of this is rough, idiosyncratic utility for pragmatic personal use.
+")
  (depends
   ocaml
   lambdasoup
@@ -28,8 +29,6 @@
   uri
   re
   (cmdliner
-   (>= 2.0.0)))
- (tags
-  ("add topics" "to describe" your project)))
+   (>= 2.0.0))))
 
 ; See the complete stanza docs at https://dune.readthedocs.io/en/stable/reference/dune-project/index.html
