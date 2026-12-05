@@ -122,8 +122,17 @@ end = struct
     in
     Re.execp ignored_patterns s
 
+
   let remove_irrelevant (t : t) : t =
-    t |> StrMap.filter (fun err _ -> not (is_irrelevant err))
+    t |> StrMap.filter_map (fun err entries ->
+        if is_irrelevant err then None
+        else
+          (* XXX For now, we filter out day10 results, since they are still experimental *)
+          let without_day10 =
+            ByEntryKind.filter (fun kind _ -> not (List.mem "day10" kind)) entries
+          in
+          if ByEntryKind.is_empty without_day10 then None
+          else Some without_day10)
 end
 
 (* module ByPackage : sig *)
